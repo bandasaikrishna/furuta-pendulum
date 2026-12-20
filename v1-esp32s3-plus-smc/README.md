@@ -13,14 +13,10 @@ The version shown in the video. An **ESP32-S3** does all the sensing and control
 
 | Folder | What |
 |---|---|
-| `firmware/` | Controller firmware, PlatformIO (`furuta` and `can_arm_test` environments). Master copy of the code. |
-| `arduino/furuta/` | The same controller as an Arduino IDE sketch |
-| `arduino/can_arm_test/` | Bring-up test: CAN link + arm motion at increasing speeds, PASS/FAIL per move |
-| `arduino/as5600_can_test/` | Bring-up test: AS5600 magnet check + SMC CAN telemetry, jog the motor |
+| `arduino/furuta/` | Controller firmware for the ESP32-S3 (Arduino IDE sketch) |
 | `tools/live_plotter.py` | PC live plot of pendulum angle, arm angle and motor command, with a command box |
-| `tools/make_arduino_sketch.py` | Copies `firmware/src` into the Arduino sketches after you change the firmware |
 | `sim/design_and_sim.py` | LQR design and nonlinear simulation with command latency; prints the gains for `config.h` |
-| `cad/` | CadQuery source (`smc_parts.py`), `stl/`, `step/`, assembly previews |
+| `cad/` | `stl/` (to print) and `step/` (to edit in any CAD tool) for the printed parts |
 
 ---
 
@@ -54,20 +50,18 @@ PLA or PETG, 0.2 mm layers, 4 walls, 30–40 % gyroid. M3 screws go into 2.8 mm 
 | `furuta_motor_cage` | 1 | **Print upside down** (plate on the bed). The motor hangs shaft-up under the plate, 4× M3 into the motor face. Open sides give access to the SMC. |
 | `furuta_arm` | 1 | Flat as modelled. Teardrop bearing bores, so no supports. M3 set screw + nut onto the motor shaft's D-flat. |
 | `furuta_pend_beam` | 1 | The printed pendulum beam. Flat, square pocket up, 4 walls, 40 % infill. 246 mm long: print diagonally on a 220 mm bed. |
-| `furuta_pend_shaft_625_d470 / d480 / d490` | 1 | Printed shaft for the 625ZZ bearings, in three pin diameters because printed pins come out oversize. Print all three (about 15 min each) upright, flange on the bed, 100 % infill, and use the one that slides through a bearing by hand with light friction. **Never force it.** |
+| `furuta_pend_shaft_625_d480` | 1 | Printed shaft for the 625ZZ bearings, with a 4.8 mm pin (printed pins come out slightly oversize). Print upright, flange on the bed, 100 % infill. It should slide through a bearing by hand with light friction. **Never force it**: if it's tight, scale it down slightly in the slicer (X/Y only) and reprint; if it's loose, add a tiny drop of CA inside each inner race. |
 | `furuta_magnet_cap` | 1 | Print boss-down. Holds the magnet; locks onto the shaft flat with an M3×4 grub screw. `furuta_magnet_cap_modified` is an alternative version of the same size. |
 
-To change dimensions (motor, pendulum length, stand height), edit the parameters at the top of `cad/smc_parts.py` and run `python smc_parts.py` (needs `pip install cadquery`). `python preview.py` re-checks the assemblies for collisions.
+The STEP files can be opened and edited in any CAD tool (Fusion 360, FreeCAD, Onshape, ...) if you need to change a part.
 
 ## 3. Assembly
-
-See `cad/furuta_assembly.png`, `cad/furuta_joint_section.png` and `cad/furuta_as5600_mount.png`.
 
 1. Stack base → column → column top → motor cage. Mount the motor shaft-up under the cage plate and the SMC board on the motor's back.
 2. Fit the arm on the motor shaft (set screw + nut onto the D-flat).
 3. Push both 625ZZ bearings into the arm housing, one from each end. The pockets are Ø16.4, so they go in by hand.
 4. **AS5600:** solder the headers with the long pins out of the back (the side opposite the chip). Mount the board turned 90° so the header rows are vertical: the pins pass through the two slots in the arm wall. Fix it with 4× M3×8 self-tapping screws. A lip on three sides centres the chip on the pendulum axis. Tie **DIR** to GND.
-5. Screw the chosen `furuta_pend_shaft_625_d*` onto the pendulum beam with 2× M3×8, and put the 3× M4×12 + nuts in the tip pad.
+5. Screw `furuta_pend_shaft_625_d480` onto the pendulum beam with 2× M3×8, and put the 3× M4×12 + nuts in the tip pad.
 6. Glue the magnet into the magnet cap. Drop the cap into the sensor bay from above, between the chip and the inner bearing.
 7. Slide the shaft in from the outside, through both bearings and into the cap's bore.
 8. Push the cap back against the inner bearing with a strip of paper (~0.1 mm) between them as a spacer. Turn the shaft so the cap's screw hole points up, tighten the M3×4 grub screw onto the shaft flat, then pull the paper out. The magnet now sits about 1.5 mm from the chip.
@@ -91,24 +85,13 @@ See `cad/furuta_assembly.png`, `cad/furuta_joint_section.png` and `cad/furuta_as
 - **The AS5600 rides on the rotating arm:** leave a loose loop of soft cable long enough for the arm to swing ±150°. The controller stops the motor beyond that (`FUR_ARM_LIMIT_DEG`), so the cable can't wind up.
 - **Power:** SMC from 12–24 V. ESP32-S3 from USB or a 5 V buck from the same supply.
 
-Pins, node id and all tuning values are in `firmware/src/config.h` (and the copy in each Arduino sketch folder).
+Pins, node id and all tuning values are in `arduino/furuta/config.h`.
 
 ## 5. Flashing
 
 **Arduino IDE:** install the ESP32 board package (esp32 core 3.x). Open `arduino/furuta/furuta.ino`, board **ESP32S3 Dev Module**, **USB CDC On Boot: Enabled**, upload. Serial Monitor at **921600** baud, line ending "Newline".
 
-**PlatformIO:**
-```
-cd firmware
-pio run -e furuta -t upload
-pio device monitor
-```
-
-`firmware/src` is the master copy. After changing it, run `python tools/make_arduino_sketch.py` to refresh the Arduino sketches.
-
-**Optional bring-up tests** (flash, check, then flash the controller):
-- `arduino/as5600_can_test`: magnet status (OK / too weak / too strong), SMC telemetry over CAN, `j` jogs the motor. Serial at 115200.
-- `arduino/can_arm_test` (or `pio run -e can_arm_test -t upload`): swings the arm at five increasing speed/acceleration levels and prints PASS/FAIL per move (link, faults, step position).
+**PlatformIO** instead: create a project for `esp32-s3-devkitc-1` (framework arduino, `monitor_speed = 921600`) and copy the files from `arduino/furuta/` (except `furuta.ino`) into its `src/`.
 
 ## 6. First run
 

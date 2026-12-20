@@ -28,11 +28,10 @@ Each version folder has its own README with the parts list, wiring, printing and
 furuta-pendulum/
 ├── docs/                    photos used in the READMEs
 ├── v1-esp32s3-plus-smc/     ESP32-S3 controller + SMC over CAN (complete)
-│   ├── firmware/            PlatformIO project (controller firmware)
-│   ├── arduino/             the same code as Arduino IDE sketches, plus test sketches
-│   ├── tools/               live plotter (PC) and the sketch sync script
+│   ├── arduino/furuta/      controller firmware (Arduino IDE sketch)
+│   ├── tools/               live plotter (PC)
 │   ├── sim/                 LQR design + nonlinear simulation with latency
-│   └── cad/                 CadQuery source, STL and STEP files, assembly previews
+│   └── cad/                 STL and STEP files for the printed parts
 └── v2-smc-standalone/       SMC-only version (coming soon)
 ```
 
