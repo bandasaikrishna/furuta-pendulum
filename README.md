@@ -13,7 +13,7 @@ A 3D-printed rotary inverted pendulum (Furuta pendulum) that **swings itself up 
 | Version | Folder | How it works | Status |
 |---|---|---|---|
 | **v1: ESP32-S3 + SMC** | [`v1-esp32s3-plus-smc/`](v1-esp32s3-plus-smc/) | An ESP32-S3 reads the pendulum angle (AS5600), runs the LQR and swing-up, and sends a velocity command to the SMC board over **CAN, 500 times a second**. The SMC runs its standard firmware and just drives the motor. | ✅ Working, shown in the video |
-| **v2: SMC standalone** | [`v2-smc-standalone/`](v2-smc-standalone/) | The SMC board rides on the arm and its own built-in AS5600L reads the pendulum magnet. The SMC does everything by itself: sensing, control and driving the motor. One board, no extra hardware. | 🚧 In progress (next video) |
+| **v2: SMC standalone** | [`v2-smc-standalone/`](v2-smc-standalone/) | The SMC board rides on the arm and its own built-in AS5600L reads the pendulum magnet. The SMC does everything by itself: sensing, control and driving the motor. One board, no extra hardware. Runs on a battery and is controlled from a phone through a web page the SMC serves itself (no router, no PC). | ✅ Working, firmware in [Releases](https://github.com/bandasaikrishna/furuta-pendulum/releases/latest) |
 
 ```
 v1:  AS5600 --I2C--> [ESP32-S3: LQR + swing-up] ==CAN 500 Hz RUN_VELOCITY==> [SMC board] --> NEMA17 arm
@@ -32,7 +32,11 @@ furuta-pendulum/
 │   ├── tools/               live plotter (PC)
 │   ├── sim/                 LQR design + nonlinear simulation with latency
 │   └── cad/                 STL and STEP files for the printed parts
-└── v2-smc-standalone/       SMC-only version (coming soon)
+└── v2-smc-standalone/       SMC-only version
+    ├── firmware/SMC_Furuta/ SMC firmware (Arduino IDE sketch; ready-built .bin in Releases)
+    ├── web/                 phone control page (served by the board)
+    ├── tools/               live plotter + console (PC)
+    └── cad/                 the new arm (other parts from v1)
 ```
 
 ## The SMC board
