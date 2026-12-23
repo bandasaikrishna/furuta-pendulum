@@ -341,7 +341,7 @@ class RigView(pg.GraphicsLayoutWidget):
         self.pendTxt.setText(f"{theta_deg:+.1f}°  (0 = upright)")
 
     def set_trim_note(self, trim):
-        self.side.setTitle(f"Pendulum (from the side) - upright trim {trim:+.1f}° removed")
+        self.side.setTitle(f"Pendulum (side) - trim {trim:+.1f}° removed at top")
 
 
 class WifiDialog(QtWidgets.QDialog):
@@ -421,8 +421,10 @@ class Plotter(QtWidgets.QMainWindow):
         self.connBtn.clicked.connect(self.toggle_connection)
         self.wifiBtn = QtWidgets.QPushButton("Board WiFi..."); self.wifiBtn.clicked.connect(self.wifi_dialog)
         self.drvBtn = QtWidgets.QPushButton("Driver..."); self.drvBtn.clicked.connect(self.driver_dialog)
+        self.mirror = QtWidgets.QCheckBox("Mirror pendulum"); self.mirror.setChecked(True)
+        self.mirror.setToolTip("Flip the pendulum angle's sign in the display (graph, drawing, header). Display only: the board is not changed.")
         self.status = QtWidgets.QLabel("not connected")
-        for wdg in (QtWidgets.QLabel("Connect via"), self.via, self.addr, self.connBtn, self.wifiBtn, self.drvBtn):
+        for wdg in (QtWidgets.QLabel("Connect via"), self.via, self.addr, self.connBtn, self.wifiBtn, self.drvBtn, self.mirror):
             bar.addWidget(wdg)
         bar.addWidget(self.status, stretch=1)
         lay.addLayout(bar)
@@ -638,8 +640,10 @@ class Plotter(QtWidgets.QMainWindow):
         return False
 
     def disp(self, th):
-        """pendulum angle relative to the learned upright, wrapped to +/-180"""
-        return (th - self.trim + 180.0) % 360.0 - 180.0
+        """pendulum angle with the learned upright trim removed near the top only: full correction
+        at upright, fading to none at horizontal, so hanging still reads +/-180 as calibrated"""
+        d = th - self.trim * np.clip(np.cos(np.radians(th)), 0.0, 1.0)
+        return -d if self.mirror.isChecked() else d
 
     # ---- commands -----------------------------------------------------------------------
     def ensure_stream(self):
@@ -744,7 +748,7 @@ class Plotter(QtWidgets.QMainWindow):
             return
         self.warned = False
         self.header.setStyleSheet("")
-        thd = self.disp(self.th[-1])
+        thd = float(self.disp(self.th[-1]))
         self.header.setText(f"{name}     pendulum {thd:+7.1f}°     arm {self.al[-1]:+7.1f}°")
         if self.frozen or not got:
             return
@@ -753,12 +757,10 @@ class Plotter(QtWidgets.QMainWindow):
         t = np.fromiter(self.t, float, len(self.t)) - tn
         k = int(np.searchsorted(t, -self.window_s - 0.2))       # only what is on screen
         t = t[k:]
-        th = (np.fromiter(self.th, float, len(self.th))[k:] - self.trim + 180.0) % 360.0 - 180.0
+        th = self.disp(np.fromiter(self.th, float, len(self.th))[k:])
         al = np.fromiter(self.al, float, len(self.al))[k:]
         u = np.fromiter(self.u, float, len(self.u))[k:]
-        if name not in ("BALANCE", "ARMED") or abs(thd) >= self.upright:
-            th = np.where(np.abs(np.diff(th, prepend=th[0])) > 180, np.nan, th)   # no line across the +/-180 wrap
-        self.c_th.setData(t, th, connect="finite")
+        self.c_th.setData(t, th)
         self.c_al.setData(t, al)
         self.c_u.setData(t, u)
         self.p_th.setXRange(-self.window_s, 0, padding=0)
