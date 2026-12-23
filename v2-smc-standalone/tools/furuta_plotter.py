@@ -43,6 +43,8 @@ import threading
 import time
 import traceback
 
+import re
+
 import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
@@ -312,7 +314,7 @@ class RigView(pg.GraphicsLayoutWidget):
             self.top.plot([0.85 * np.cos(a), 1.12 * np.cos(a)], [0.85 * np.sin(a), 1.12 * np.sin(a)],
                           pen=pg.mkPen((220, 80, 80), width=2))
         self.top.plot([0, 0], [1.05, 1.18], pen=pg.mkPen(fg, width=2))          # 0 deg mark
-        self.arm = self.top.plot([0, 0], [0, 1], pen=pg.mkPen(C_ARM, width=7))
+        self.arm = self.top.plot([0, 0], [0, 1], pen=pg.mkPen(C_ARM, width=7), antialias=True)
         self.armTip = self.top.plot([0], [1], pen=None, symbol="o", symbolSize=14, symbolBrush=C_PEND)
         self.top.plot([0], [0], pen=None, symbol="o", symbolSize=16, symbolBrush=fg)
         self.armTxt = pg.TextItem("", color=C_ARM, anchor=(0.5, 0))
@@ -321,7 +323,7 @@ class RigView(pg.GraphicsLayoutWidget):
         self.side.plot(np.cos(t) * 1.0, np.sin(t) * 1.0, pen=pg.mkPen(dim, width=1, style=QtCore.Qt.DashLine))
         self.side.plot([0, 0], [-1.15, 1.15], pen=pg.mkPen(dim, width=1, style=QtCore.Qt.DotLine))
         self.side.plot([-0.5, 0.5], [0, 0], pen=pg.mkPen(fg, width=6))         # the arm end, edge-on
-        self.rod = self.side.plot([0, 0], [0, 1], pen=pg.mkPen(C_PEND, width=6))
+        self.rod = self.side.plot([0, 0], [0, 1], pen=pg.mkPen(C_PEND, width=6), antialias=True)
         self.bob = self.side.plot([0], [1], pen=None, symbol="o", symbolSize=18, symbolBrush=C_PEND)
         self.side.plot([0], [0], pen=None, symbol="o", symbolSize=12, symbolBrush=fg)
         self.pendTxt = pg.TextItem("", color=C_PEND, anchor=(0.5, 0))
@@ -337,6 +339,9 @@ class RigView(pg.GraphicsLayoutWidget):
         self.rod.setData([0, x], [0, y])
         self.bob.setData([x], [y])
         self.pendTxt.setText(f"{theta_deg:+.1f}°  (0 = upright)")
+
+    def set_trim_note(self, trim):
+        self.side.setTitle(f"Pendulum (from the side) - upright trim {trim:+.1f}° removed")
 
 
 class WifiDialog(QtWidgets.QDialog):
@@ -394,10 +399,13 @@ class Plotter(QtWidgets.QMainWindow):
         self.frozen = False
         self.stream_seen = -10.0
         self.history, self.hist_i = [], 0
-        n = int(window_s * 500 * 1.5)
+        n = int(window_s * STREAM_HZ * 1.6)
         self.t, self.th, self.al, self.u = (collections.deque(maxlen=n) for _ in range(4))
         self.mode = 0
         self.warned = False
+        self.trim = 0.0              # board's learned upright offset (deg), removed from the display
+        self.trim_asks = 0           # replies to our own silent 'o' queries are kept out of the messages
+        self.trim_t = -100.0
 
         self.setWindowTitle("Furuta pendulum - SMC standalone")
         central = QtWidgets.QWidget()
@@ -424,7 +432,7 @@ class Plotter(QtWidgets.QMainWindow):
         lay.addWidget(self.header)
 
         # ---- plots (left) + rig drawing (right) ----
-        pg.setConfigOptions(antialias=True, background="w" if light else "k", foreground="k" if light else "w")
+        pg.setConfigOptions(antialias=False, background="w" if light else "k", foreground="k" if light else "w")
         mid = QtWidgets.QHBoxLayout()
         self.gl = pg.GraphicsLayoutWidget()
         mid.addWidget(self.gl, stretch=3)
@@ -452,9 +460,13 @@ class Plotter(QtWidgets.QMainWindow):
             p.addLine(y=0, pen=pg.mkPen((128, 128, 128), width=1, style=QtCore.Qt.DashLine))
         self.p_al.setXLink(self.p_th)
         self.p_u.setXLink(self.p_th)
-        self.c_th = self.p_th.plot(pen=pg.mkPen(C_PEND, width=2.5))
-        self.c_al = self.p_al.plot(pen=pg.mkPen(C_ARM, width=2.5))
-        self.c_u = self.p_u.plot(pen=pg.mkPen(C_CMD, width=1.5))
+        # thin, non-antialiased curves: thick antialiased lines over noisy balance data
+        # took >100 ms per frame and froze the window
+        self.c_th = self.p_th.plot(pen=pg.mkPen(C_PEND, width=2))
+        self.c_al = self.p_al.plot(pen=pg.mkPen(C_ARM, width=2))
+        self.c_u = self.p_u.plot(pen=pg.mkPen(C_CMD, width=1))
+        for cv in (self.c_th, self.c_al, self.c_u):
+            cv.setClipToView(True)
 
         self.msgs = QtWidgets.QPlainTextEdit()
         self.msgs.setReadOnly(True)
@@ -485,7 +497,7 @@ class Plotter(QtWidgets.QMainWindow):
         self.gl.keyPressEvent = self.plot_key
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(30)
+        self.timer.start(40)
 
         # start-up connection from the command line, else let the user pick
         if port:
@@ -550,6 +562,7 @@ class Plotter(QtWidgets.QMainWindow):
         self.msgs.appendPlainText(f"# connected via {self.via.currentText()} to {target} - logging to {log_path}")
         if w.uses_text_stream:
             QtCore.QTimer.singleShot(2500, self.ensure_stream)
+        QtCore.QTimer.singleShot(1500, self.ask_trim)
         self.update_buttons()
 
     def disconnect_board(self, stop_motor=True):
@@ -595,6 +608,38 @@ class Plotter(QtWidgets.QMainWindow):
             self.msgs.appendPlainText("# the board reboots: over USB, press Disconnect and Connect again after a few seconds")
         else:
             self.msgs.appendPlainText("# the board reboots: the WiFi console reconnects by itself in a few seconds")
+
+    # ---- upright trim ---------------------------------------------------------------------
+    TRIM_RE = re.compile(r"(?:upright trim(?: learned:)?|trim=)\s*([+-]?\d+(?:\.\d+)?)\s*deg")
+
+    def ask_trim(self):
+        """'o' with no value only prints the board's upright trim: safe any time, also while balancing"""
+        if self.w is None:
+            return
+        try:
+            self.w.send("o")
+            self.trim_asks += 1
+            self.trim_t = self.w.now()
+        except Exception:
+            pass
+
+    def take_trim(self, line):
+        """returns True when the line was a reply to our own silent query (then it is not shown)"""
+        m = self.TRIM_RE.search(line)
+        if not m:
+            return False
+        new = float(m.group(1))
+        if abs(new - self.trim) > 0.05:
+            self.trim = new
+            self.rig.set_trim_note(new)
+        if line.startswith("# upright trim") and self.trim_asks > 0:
+            self.trim_asks -= 1
+            return True
+        return False
+
+    def disp(self, th):
+        """pendulum angle relative to the learned upright, wrapped to +/-180"""
+        return (th - self.trim + 180.0) % 360.0 - 180.0
 
     # ---- commands -----------------------------------------------------------------------
     def ensure_stream(self):
@@ -652,17 +697,22 @@ class Plotter(QtWidgets.QMainWindow):
             self.header.setStyleSheet("")
             self.header.setText("not connected - pick WiFi (board address) or USB (port) above and press Connect")
             return
-        while True:
+        shown = []
+        for _ in range(200):
             try:
                 line = self.w.text.get_nowait()
             except queue.Empty:
                 break
-            self.msgs.appendPlainText(line)
+            if self.take_trim(line):
+                continue
+            shown.append(line)
             if self.w.uses_text_stream:
                 if "text stream OFF" in line:
                     self.send("r", echo=False)
                 if "SMC Furuta standalone firmware" in line:
                     QtCore.QTimer.singleShot(2000, self.ensure_stream)
+        if shown:
+            self.msgs.appendPlainText("\n".join(shown))      # one append per frame, not one per line
         got = False
         while True:
             try:
@@ -682,6 +732,8 @@ class Plotter(QtWidgets.QMainWindow):
                                 if not self.w.uses_text_stream else "Serial Monitor closed? right COM port?") + ")")
             return
         name = MODES[self.mode] if 0 <= self.mode < len(MODES) else str(self.mode)
+        if name == "BALANCE" and self.w.now() - self.trim_t > 5.0:
+            self.ask_trim()
         silent = self.w.now() - self.t[-1]
         if silent > 1.0:
             self.header.setText(f"NO DATA from the board for {silent:.0f} s   (bytes received: {self.w.bytes_in})")
@@ -692,22 +744,29 @@ class Plotter(QtWidgets.QMainWindow):
             return
         self.warned = False
         self.header.setStyleSheet("")
-        self.header.setText(f"{name}     pendulum {self.th[-1]:+7.1f}°     arm {self.al[-1]:+7.1f}°")
+        thd = self.disp(self.th[-1])
+        self.header.setText(f"{name}     pendulum {thd:+7.1f}°     arm {self.al[-1]:+7.1f}°")
         if self.frozen or not got:
             return
-        self.rig.show_state(self.th[-1], self.al[-1])
+        self.rig.show_state(thd, self.al[-1])
         tn = self.t[-1]
-        t = [x - tn for x in self.t]
-        self.c_th.setData(t, list(self.th))
-        self.c_al.setData(t, list(self.al))
-        self.c_u.setData(t, list(self.u))
+        t = np.fromiter(self.t, float, len(self.t)) - tn
+        k = int(np.searchsorted(t, -self.window_s - 0.2))       # only what is on screen
+        t = t[k:]
+        th = (np.fromiter(self.th, float, len(self.th))[k:] - self.trim + 180.0) % 360.0 - 180.0
+        al = np.fromiter(self.al, float, len(self.al))[k:]
+        u = np.fromiter(self.u, float, len(self.u))[k:]
+        if name not in ("BALANCE", "ARMED") or abs(thd) >= self.upright:
+            th = np.where(np.abs(np.diff(th, prepend=th[0])) > 180, np.nan, th)   # no line across the +/-180 wrap
+        self.c_th.setData(t, th, connect="finite")
+        self.c_al.setData(t, al)
+        self.c_u.setData(t, u)
         self.p_th.setXRange(-self.window_s, 0, padding=0)
-        if name in ("BALANCE", "ARMED") and abs(self.th[-1]) < self.upright:
+        if name in ("BALANCE", "ARMED") and abs(thd) < self.upright:
             self.p_th.setYRange(-self.upright, self.upright, padding=0)
         else:
             self.p_th.setYRange(-180, 180, padding=0)
-        vis = [a for x, a in zip(t, self.al) if x > -self.window_s]
-        lo, hi = min(vis + [-10.0]), max(vis + [10.0])
+        lo, hi = min(float(al.min()), -10.0), max(float(al.max()), 10.0)
         self.p_al.setYRange(lo - 5, hi + 5, padding=0)
         self.p_u.setYRange(-80, 80, padding=0)
 
@@ -717,7 +776,7 @@ class Plotter(QtWidgets.QMainWindow):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Furuta pendulum (SMC standalone) live plotter v2")
+    ap = argparse.ArgumentParser(description="Furuta pendulum (SMC standalone) live plotter")
     ap.add_argument("--host", help="connect over WiFi at start: smc-furuta.local or the board's IP address")
     ap.add_argument("--port", help="connect over USB at start: e.g. COM5 or /dev/ttyACM0")
     ap.add_argument("--window", type=float, default=6.0, help="seconds shown (default 6)")
